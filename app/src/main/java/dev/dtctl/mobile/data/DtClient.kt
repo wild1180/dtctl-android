@@ -1,0 +1,173 @@
+package dev.dtctl.mobile.data
+
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
+
+class DtApiException(val code: Int, message: String) : Exception(message)
+
+/** One row in a resource list. */
+data class ResourceItem(val id: String, val title: String, val subtitle: String)
+
+data class Page(val items: List<ResourceItem>, val nextPageKey: String?)
+
+/** Direct, read-only client for the Dynatrace platform APIs that dtctl wraps. */
+class DtClient(private val ctx: DtContext) {
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private val base = ctx.url.trimEnd('/')
+
+    private fun url(path: String, params: List<Pair<String, String>> = emptyList()) =
+        (base + path).toHttpUrl().newBuilder().apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
+
+    private fun request(u: okhttp3.HttpUrl) =
+        Request.Builder().url(u)
+            .header("Authorization", "Bearer ${ctx.token}")
+            .header("Accept", "application/json")
+
+    private suspend fun execute(req: Request): String = withContext(Dispatchers.IO) {
+        http.newCall(req).execute().use { r ->
+            val body = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw DtApiException(r.code, describe(r.code, body))
+            body
+        }
+    }
+
+    private fun describe(code: Int, body: String): String {
+        val detail = runCatching {
+            val e = Json.parseToJsonElement(body).jsonObject["error"]?.jsonObject
+            e?.get("message")?.jsonPrimitive?.contentOrNull
+        }.getOrNull()
+        val hint = when (code) {
+            401 -> "Token rejected (expired or invalid)."
+            403 -> "Token is missing a required scope."
+            404 -> "Not found."
+            else -> ""
+        }
+        return listOfNotNull("HTTP $code", hint.ifEmpty { null }, detail).joinToString(" ")
+    }
+
+    private suspend fun getJson(path: String, params: List<Pair<String, String>> = emptyList()): JsonObject =
+        Json.parseToJsonElement(execute(request(url(path, params)).get().build())).jsonObject
+
+    // ---- Documents (notebooks, dashboards) -------------------------------------------------
+
+    suspend fun listDocuments(type: String, search: String, pageKey: String?): Page {
+        val params = mutableListOf<Pair<String, String>>()
+        // The Document API drops filters on later pages unless they are re-sent, so always send them.
+        val conds = mutableListOf("type=='${type.escapeFilter()}'")
+        if (search.isNotBlank()) conds += "name contains '${search.trim().escapeFilter()}'"
+        params += "filter" to conds.joinToString(" and ")
+        params += "sort" to "-modificationInfo.lastModifiedTime"
+        params += "page-size" to "50"
+        if (pageKey != null) params += "page-key" to pageKey
+        val obj = getJson("/platform/document/v1/documents", params)
+        val items = obj["documents"]?.jsonArray.orEmpty().map {
+            val d = it.jsonObject
+            val modified = d["modificationInfo"]?.jsonObject?.get("lastModifiedTime")?.str()
+            ResourceItem(
+                id = d.getValue("id").str(),
+                title = d["name"]?.str().orEmpty().ifEmpty { "(unnamed)" },
+                subtitle = listOfNotNull(d["owner"]?.str(), modified?.take(10)).joinToString(" · "),
+            )
+        }
+        return Page(items, obj["nextPageKey"]?.str())
+    }
+
+    /** Pretty JSON of the document's content (the dashboard/notebook body). */
+    suspend fun documentContent(id: String): String =
+        pretty(execute(request(url("/platform/document/v1/documents/${Uri.encode(id)}/content")).get().build()))
+
+    // ---- Settings (synthetic, RUM) ----------------------------------------------------------
+
+    data class Schema(val id: String, val displayName: String)
+
+    suspend fun listSchemas(): List<Schema> {
+        val obj = getJson("/platform/classic/environment-api/v2/settings/schemas")
+        return obj["items"]?.jsonArray.orEmpty().map {
+            val s = it.jsonObject
+            Schema(s.getValue("schemaId").str(), s["displayName"]?.str().orEmpty())
+        }
+    }
+
+    suspend fun listSettingsObjects(schemaId: String, pageKey: String?): Page {
+        val params = if (pageKey != null) {
+            // The Settings API embeds every other parameter in nextPageKey and rejects them beside it.
+            listOf("nextPageKey" to pageKey)
+        } else {
+            listOf(
+                "schemaIds" to schemaId,
+                "fields" to "objectId,scope,schemaId,summary,value,modificationInfo",
+                "pageSize" to "50",
+            )
+        }
+        val obj = getJson("/platform/classic/environment-api/v2/settings/objects", params)
+        val items = obj["items"]?.jsonArray.orEmpty().map {
+            val o = it.jsonObject
+            val value = o["value"] as? JsonObject
+            val title = o["summary"]?.str()?.takeIf { s -> s.isNotBlank() }
+                ?: value?.get("name")?.str()
+                ?: value?.get("title")?.str()
+                ?: o.getValue("objectId").str().take(24)
+            ResourceItem(o.getValue("objectId").str(), title, "scope: ${o["scope"]?.str().orEmpty()}")
+        }
+        return Page(items, obj["nextPageKey"]?.str())
+    }
+
+    suspend fun settingsObject(objectId: String): String =
+        pretty(
+            execute(
+                request(url("/platform/classic/environment-api/v2/settings/objects/${Uri.encode(objectId)}")).get().build(),
+            ),
+        )
+
+    // ---- DQL (health check, and the base for RUM/synthetic record views) --------------------
+
+    /** Runs a DQL query and returns the records. Polls until the query finishes. */
+    suspend fun dql(query: String): JsonArray {
+        val body = JsonObject(mapOf("query" to JsonPrimitive(query), "requestTimeoutMilliseconds" to JsonPrimitive(30000)))
+            .toString().toRequestBody("application/json".toMediaType())
+        var resp = Json.parseToJsonElement(
+            execute(request(url("/platform/storage/query/v1/query:execute")).post(body).build()),
+        ).jsonObject
+        var attempts = 0
+        while (resp["state"]?.str() in setOf("RUNNING", "NOT_STARTED") && attempts++ < 60) {
+            val token = resp["requestToken"]?.str() ?: break
+            delay(500)
+            resp = getJson("/platform/storage/query/v1/query:poll", listOf("request-token" to token))
+        }
+        if (resp["state"]?.str() != "SUCCEEDED") throw DtApiException(0, "Query ended in state ${resp["state"]?.str()}")
+        return (resp["result"] as? JsonObject)?.get("records")?.jsonArray ?: JsonArray(emptyList())
+    }
+
+    // ---- helpers -----------------------------------------------------------------------------
+
+    private fun String.escapeFilter() = replace("'", "\\'")
+
+    private fun JsonElement.str(): String = (this as? JsonPrimitive)?.content.orEmpty()
+
+    private fun pretty(raw: String): String {
+        val el = Json.parseToJsonElement(raw)
+        return Json { prettyPrint = true }.encodeToString(JsonElement.serializer(), el)
+    }
+}
