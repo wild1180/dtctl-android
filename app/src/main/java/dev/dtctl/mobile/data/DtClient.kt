@@ -143,13 +143,32 @@ class DtClient(
         val items = obj["items"]?.jsonArray.orEmpty().map {
             val o = it.jsonObject
             val value = o["value"] as? JsonObject
+            val scope = o["scope"]?.str().orEmpty()
             val title = o["summary"]?.str()?.takeIf { s -> s.isNotBlank() }
-                ?: value?.get("name")?.str()
-                ?: value?.get("title")?.str()
+                ?: value?.get("name")?.str()?.takeIf { s -> s.isNotBlank() }
+                ?: value?.get("title")?.str()?.takeIf { s -> s.isNotBlank() }
+                ?: scope.takeIf { s -> s.isNotBlank() && s != "environment" }
                 ?: o.getValue("objectId").str().take(24)
-            ResourceItem(o.getValue("objectId").str(), title, "scope: ${o["scope"]?.str().orEmpty()}")
+            val subtitle = listOfNotNull(
+                scope.takeIf { s -> s.isNotBlank() && s != title }?.let { s -> "scope: $s" },
+                valueBrief(value),
+            ).joinToString(" \u00B7 ")
+            ResourceItem(o.getValue("objectId").str(), title, subtitle)
         }
         return Page(items, obj["nextPageKey"]?.str())
+    }
+
+    /** A short one-line digest of a settings value: its first few simple fields, e.g. "frequencyMin: 15, enabled: true". */
+    private fun valueBrief(value: JsonObject?): String? {
+        if (value == null) return null
+        val parts = value.entries.mapNotNull { (k, v) ->
+            when (v) {
+                is JsonPrimitive -> v.contentOrNull?.takeIf { c -> c.length <= 40 }?.let { c -> "$k: $c" }
+                is JsonArray -> "$k: ${v.size}"
+                else -> null
+            }
+        }.take(3)
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
     }
 
     suspend fun settingsObject(objectId: String): String =
