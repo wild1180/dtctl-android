@@ -9,13 +9,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
@@ -74,7 +80,7 @@ fun BrowseScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifie
         val view = state.dqlView
         val schema = state.schema
         if (view != null) {
-            TextButton(onClick = { vm.backFromSub() }) { Text("\u2039 ${view.label}") }
+            BackButton(label = view.label, onClick = { vm.backFromSub() })
             Text(view.description, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TIME_RANGES.forEach { r ->
@@ -82,7 +88,7 @@ fun BrowseScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifie
                 }
             }
         } else if (schema != null) {
-            TextButton(onClick = { vm.backFromSub() }) { Text("\u2039 ${schema.displayName.ifEmpty { schema.id }}") }
+            BackButton(label = schema.displayName.ifEmpty { schema.id }, onClick = { vm.backFromSub() })
         }
 
         state.listError?.let {
@@ -146,10 +152,24 @@ private fun SectionHeader(text: String) {
     )
 }
 
+/** Back navigation button with an arrow slightly larger than the label text. */
+@Composable
+private fun BackButton(label: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick) {
+        Icon(
+            Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(label)
+    }
+}
+
 @Composable
 private fun DetailView(title: String, body: String?, loading: Boolean, error: String?, onBack: () -> Boolean, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(12.dp)) {
-        TextButton(onClick = { onBack() }) { Text("\u2190 Back") }
+        BackButton(label = "Back", onClick = { onBack() })
         Text(title, style = MaterialTheme.typography.titleMedium)
         when {
             loading -> CircularProgressIndicator(Modifier.padding(16.dp))
