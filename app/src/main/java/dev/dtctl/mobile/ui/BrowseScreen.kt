@@ -149,7 +149,7 @@ private fun SectionHeader(text: String) {
 @Composable
 private fun DetailView(title: String, body: String?, loading: Boolean, error: String?, onBack: () -> Boolean, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(12.dp)) {
-        TextButton(onClick = { onBack() }) { Text("\u00E2\u20AC\u00B9 Back") }
+        TextButton(onClick = { onBack() }) { Text("\u2190 Back") }
         Text(title, style = MaterialTheme.typography.titleMedium)
         when {
             loading -> CircularProgressIndicator(Modifier.padding(16.dp))
