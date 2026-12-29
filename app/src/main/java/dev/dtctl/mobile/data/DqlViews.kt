@@ -35,7 +35,7 @@ object DqlViews {
                 """.trimIndent()
             },
             title = { it.s("name") ?: it.s("dt.entity.http_check") ?: "(unnamed)" },
-            subtitle = { "${fmtPercent(it.d("availability"))} available · ${fmtMs(it.d("duration_ms"))}" },
+            subtitle = { "${fmtPercent(it.d("availability"))} available \u00B7 ${fmtMs(it.d("duration_ms"))}" },
         ),
         DqlView(
             id = "syn-browser",
@@ -52,7 +52,7 @@ object DqlViews {
                 """.trimIndent()
             },
             title = { it.s("monitor") ?: "(unnamed)" },
-            subtitle = { "${fmtPercent(it.d("success_rate"))} success · ${fmtCount(it.d("failures"))} of ${fmtCount(it.d("runs"))} failed" },
+            subtitle = { "${fmtPercent(it.d("success_rate"))} success \u00B7 ${fmtCount(it.d("failures"))} of ${fmtCount(it.d("runs"))} failed" },
         ),
         DqlView(
             id = "syn-failures",
@@ -68,7 +68,7 @@ object DqlViews {
                 """.trimIndent()
             },
             title = { it.s("monitor") ?: "(unnamed)" },
-            subtitle = { listOfNotNull(fmtTime(it.s("timestamp")), it.s("category")).joinToString(" · ") },
+            subtitle = { listOfNotNull(fmtTime(it.s("timestamp")), it.s("category")).joinToString(" \u00B7 ") },
         ),
     )
 
@@ -88,7 +88,7 @@ object DqlViews {
             },
             title = { it.s("frontend.name") ?: "(no frontend dimension)" },
             subtitle = {
-                "${fmtCount(it.d("error_count"))} errors · ${fmtCount(it.d("request_count"))} requests · LCP ${fmtMs(it.d("lcp_ms"))}"
+                "${fmtCount(it.d("error_count"))} errors \u00B7 ${fmtCount(it.d("request_count"))} requests \u00B7 LCP ${fmtMs(it.d("lcp_ms"))}"
             },
         ),
         DqlView(
@@ -110,7 +110,7 @@ object DqlViews {
                     "${fmtCount(it.d("count"))} events",
                     "${fmtCount(it.d("sessions"))} sessions",
                     it.s("frontend"),
-                ).joinToString(" · ")
+                ).joinToString(" \u00B7 ")
             },
         ),
         DqlView(
@@ -125,13 +125,13 @@ object DqlViews {
                 | fields start_time, session = dt.rum.session.id, user_type = dt.rum.user_type, os = os.name, browser = browser.name, device = device.type, duration, errors = error.count, events = event_count, end_reason, frontend = frontend.name
                 """.trimIndent()
             },
-            title = { listOfNotNull(fmtTime(it.s("start_time")), it.s("user_type")).joinToString(" · ") },
+            title = { listOfNotNull(fmtTime(it.s("start_time")), it.s("user_type")).joinToString(" \u00B7 ") },
             subtitle = {
                 listOfNotNull(
                     it.s("browser") ?: it.s("os") ?: it.s("device"),
                     fmtNanos(it.d("duration")),
                     "${fmtCount(it.d("errors"))} errors",
-                ).joinToString(" · ")
+                ).joinToString(" \u00B7 ")
             },
         ),
     )

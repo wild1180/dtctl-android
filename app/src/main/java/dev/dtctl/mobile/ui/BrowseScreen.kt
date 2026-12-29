@@ -74,7 +74,7 @@ fun BrowseScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifie
         val view = state.dqlView
         val schema = state.schema
         if (view != null) {
-            TextButton(onClick = { vm.backFromSub() }) { Text("‹ ${view.label}") }
+            TextButton(onClick = { vm.backFromSub() }) { Text("\u2039 ${view.label}") }
             Text(view.description, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TIME_RANGES.forEach { r ->
@@ -82,7 +82,7 @@ fun BrowseScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifie
                 }
             }
         } else if (schema != null) {
-            TextButton(onClick = { vm.backFromSub() }) { Text("‹ ${schema.displayName.ifEmpty { schema.id }}") }
+            TextButton(onClick = { vm.backFromSub() }) { Text("\u2039 ${schema.displayName.ifEmpty { schema.id }}") }
         }
 
         state.listError?.let {
@@ -149,7 +149,7 @@ private fun SectionHeader(text: String) {
 @Composable
 private fun DetailView(title: String, body: String?, loading: Boolean, error: String?, onBack: () -> Boolean, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(12.dp)) {
-        TextButton(onClick = { onBack() }) { Text("‹ Back") }
+        TextButton(onClick = { onBack() }) { Text("\u00E2\u20AC\u00B9 Back") }
         Text(title, style = MaterialTheme.typography.titleMedium)
         when {
             loading -> CircularProgressIndicator(Modifier.padding(16.dp))

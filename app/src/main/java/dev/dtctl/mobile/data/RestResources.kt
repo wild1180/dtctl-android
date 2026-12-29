@@ -37,7 +37,7 @@ object RestSpecs {
                 if (it.s("isDeployed") == "true") "deployed" else "not deployed",
                 it.s("ownerType"),
                 it.s("description")?.take(60),
-            ).joinToString(" · ")
+            ).joinToString(" \u00B7 ")
         },
         searchParam = "search",
     )
@@ -53,7 +53,7 @@ object RestSpecs {
                 it.s("table"),
                 it.s("retentionDays")?.let { d -> "$d days" },
                 it.s("status"),
-            ).joinToString(" · ")
+            ).joinToString(" \u00B7 ")
         },
         extraParams = listOf("add-fields" to "records"),
     )

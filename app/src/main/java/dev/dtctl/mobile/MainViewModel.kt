@@ -126,7 +126,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val refresh = ctx.refreshToken
         if (refresh == null || ctx.expiresAtEpochSec - System.currentTimeMillis() / 1000 > 60) return@withLock ctx.token
         val t = try {
-            OAuthLogin.refresh(refresh)
+            OAuthLogin.refresh(ctx.url, refresh)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -166,7 +166,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val cleanUrl = url.trim().trimEnd('/')
         ContextStore.validateNameAndUrl(cleanName, cleanUrl)?.let { return it }
         if (!OAuthLogin.supports(cleanUrl)) {
-            return "Browser sign-in supports apps.dynatrace.com environments only. Use a platform token for this URL."
+            return "Browser sign-in supports prod (apps.dynatrace.com), sprint and dev environments only. Use a platform token for this URL."
         }
         if (_state.value.contexts.any { it.name == cleanName }) return "A context named '$cleanName' already exists"
         if (_state.value.signingIn) return "A sign-in is already in progress"

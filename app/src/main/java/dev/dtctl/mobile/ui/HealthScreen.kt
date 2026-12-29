@@ -49,7 +49,7 @@ fun HealthScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifie
                         tint = if (c.ok) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error,
                     )
                     Column {
-                        Text("${c.name}  ·  ${c.millis} ms", style = MaterialTheme.typography.titleSmall)
+                        Text("${c.name}  \u00B7  ${c.millis} ms", style = MaterialTheme.typography.titleSmall)
                         Text(c.detail, style = MaterialTheme.typography.bodySmall)
                     }
                 }

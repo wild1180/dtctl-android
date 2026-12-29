@@ -97,7 +97,7 @@ class DtClient(
             ResourceItem(
                 id = d.getValue("id").str(),
                 title = d["name"]?.str().orEmpty().ifEmpty { "(unnamed)" },
-                subtitle = listOfNotNull(d["owner"]?.str(), modified?.take(10)).joinToString(" · "),
+                subtitle = listOfNotNull(d["owner"]?.str(), modified?.take(10)).joinToString(" \u00B7 "),
             )
         }
         return Page(items, obj["nextPageKey"]?.str())

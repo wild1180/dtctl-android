@@ -25,12 +25,26 @@ import java.util.concurrent.TimeUnit
  * Browser sign-in using the same OAuth client, endpoints and redirect as the dtctl CLI
  * (authorization code + PKCE, loopback redirect on localhost:3232). The registered redirect is
  * `http://localhost:3232/auth/login`, so the app listens on that loopback port while the user
- * signs in in their browser. Production Dynatrace (apps.dynatrace.com) only.
+ * signs in in their browser. Prod, sprint and dev environments, each with its own dtctl client.
  */
 object OAuthLogin {
-    private const val AUTH_URL = "https://sso.dynatrace.com/oauth2/authorize"
-    private const val TOKEN_URL = "https://token.dynatrace.com/sso/oauth2/token"
-    private const val CLIENT_ID = "dt0s12.dtctl-prod"
+    /** Per-environment sign-in endpoints and client, copied from dtctl (sdk/session/oauth_flow.go). */
+    enum class Env(val authUrl: String, val tokenUrl: String, val clientId: String) {
+        PROD("https://sso.dynatrace.com/oauth2/authorize", "https://token.dynatrace.com/sso/oauth2/token", "dt0s12.dtctl-prod"),
+        SPRINT("https://sso-sprint.dynatracelabs.com/oauth2/authorize", "https://hard.token.dynatracelabs.com/sso/oauth2/token", "dt0s12.dtctl-sprint"),
+        DEV("https://sso-dev.dynatracelabs.com/oauth2/authorize", "https://dev.token.dynatracelabs.com/sso/oauth2/token", "dt0s12.dtctl-dev"),
+    }
+
+    /** Which environment an environment URL belongs to, or null if browser sign-in does not support it. */
+    fun envFor(envUrl: String): Env? {
+        val u = envUrl.lowercase()
+        return when {
+            u.contains("sprint.apps.dynatracelabs.com") -> Env.SPRINT
+            u.contains("dev.apps.dynatracelabs.com") -> Env.DEV
+            u.contains("apps.dynatrace.com") -> Env.PROD
+            else -> null
+        }
+    }
     private const val PORT = 3232
     private const val CALLBACK_PATH = "/auth/login"
     private const val REDIRECT_URI = "http://localhost:$PORT$CALLBACK_PATH"
@@ -47,7 +61,7 @@ object OAuthLogin {
 
     data class Tokens(val access: String, val refresh: String?, val expiresAtEpochSec: Long)
 
-    fun supports(envUrl: String) = envUrl.contains("apps.dynatrace.com")
+    fun supports(envUrl: String) = envFor(envUrl) != null
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -56,6 +70,7 @@ object OAuthLogin {
 
     /** Runs the whole sign-in. [openUrl] must open the given URL in the user's browser. */
     suspend fun login(envUrl: String, openUrl: (String) -> Unit): Tokens = withContext(Dispatchers.IO) {
+        val env = envFor(envUrl) ?: throw IOException("Browser sign-in does not support this URL")
         val verifier = randomUrlSafe(32)
         val challenge = b64(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
         val state = randomUrlSafe(24)
@@ -67,9 +82,9 @@ object OAuthLogin {
         }
         server.use { srv ->
             srv.soTimeout = 1000
-            val authUrl = Uri.parse(AUTH_URL).buildUpon()
+            val authUrl = Uri.parse(env.authUrl).buildUpon()
                 .appendQueryParameter("response_type", "code")
-                .appendQueryParameter("client_id", CLIENT_ID)
+                .appendQueryParameter("client_id", env.clientId)
                 .appendQueryParameter("redirect_uri", REDIRECT_URI)
                 .appendQueryParameter("scope", SCOPES.joinToString(" "))
                 .appendQueryParameter("state", state)
@@ -80,10 +95,11 @@ object OAuthLogin {
             withContext(Dispatchers.Main) { openUrl(authUrl) }
             val code = waitForCode(srv, state)
             tokenRequest(
+                env,
                 FormBody.Builder()
                     .add("grant_type", "authorization_code")
                     .add("code", code)
-                    .add("client_id", CLIENT_ID)
+                    .add("client_id", env.clientId)
                     .add("redirect_uri", REDIRECT_URI)
                     .add("code_verifier", verifier)
                     .build(),
@@ -91,12 +107,14 @@ object OAuthLogin {
         }
     }
 
-    suspend fun refresh(refreshToken: String): Tokens = withContext(Dispatchers.IO) {
+    suspend fun refresh(envUrl: String, refreshToken: String): Tokens = withContext(Dispatchers.IO) {
+        val env = envFor(envUrl) ?: throw IOException("Browser sign-in does not support this URL")
         tokenRequest(
+            env,
             FormBody.Builder()
                 .add("grant_type", "refresh_token")
                 .add("refresh_token", refreshToken)
-                .add("client_id", CLIENT_ID)
+                .add("client_id", env.clientId)
                 .build(),
         )
     }
@@ -157,8 +175,8 @@ object OAuthLogin {
         }
     }
 
-    private fun tokenRequest(form: FormBody): Tokens {
-        val req = Request.Builder().url(TOKEN_URL).post(form).header("Accept", "application/json").build()
+    private fun tokenRequest(env: Env, form: FormBody): Tokens {
+        val req = Request.Builder().url(env.tokenUrl).post(form).header("Accept", "application/json").build()
         http.newCall(req).execute().use { r ->
             val body = r.body?.string().orEmpty()
             if (!r.isSuccessful) throw IOException("Token request failed: HTTP ${r.code} $body".trim())

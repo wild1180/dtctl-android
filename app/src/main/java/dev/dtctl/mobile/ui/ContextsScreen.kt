@@ -67,7 +67,7 @@ fun ContextsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                "${c.url} · ${if (c.isOAuth) "browser sign-in" else "platform token"}",
+                                "${c.url} \u00B7 ${if (c.isOAuth) "browser sign-in" else "platform token"}",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -105,7 +105,8 @@ private fun AddContextDialog(
 ) {
     var browser by remember { mutableStateOf(true) }
     var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("https://") }
+    var url by remember { mutableStateOf("") }
+    var envSel by remember { mutableStateOf("prod") }
     var token by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -119,15 +120,25 @@ private fun AddContextDialog(
                     FilterChip(selected = !browser, onClick = { browser = false; error = null }, label = { Text("Platform token") })
                 }
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("prod", "sprint", "dev").forEach { e ->
+                        FilterChip(selected = envSel == e, onClick = { envSel = e; error = null }, label = { Text(e) })
+                    }
+                }
                 OutlinedTextField(
-                    url, { url = it }, label = { Text("Environment URL") }, singleLine = true,
-                    placeholder = { Text("https://abc12345.apps.dynatrace.com") },
+                    url, { url = it }, label = { Text("Tenant ID or full URL") }, singleLine = true,
+                    placeholder = { Text("abc12345") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                )
+                Text(
+                    "A bare tenant ID becomes " + expandTenantUrl(url.ifBlank { "abc12345" }, envSel) +
+                        ". A full URL is used as typed.",
+                    style = MaterialTheme.typography.bodySmall,
                 )
                 if (browser) {
                     Text(
                         "Opens your browser to sign in to Dynatrace. Uses the same sign-in client as the dtctl CLI " +
-                            "(it will show as \"dtctl\") and asks for read-only scopes. Works for apps.dynatrace.com environments.",
+                            "(it will show as \"dtctl\") and asks for read-only scopes. Works for prod, sprint and dev environments.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 } else {
@@ -147,10 +158,22 @@ private fun AddContextDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { error = if (browser) onSignIn(name, url) else onAddToken(name, url, token) }) {
+            TextButton(onClick = { error = if (browser) onSignIn(name, expandTenantUrl(url, envSel)) else onAddToken(name, expandTenantUrl(url, envSel), token) }) {
                 Text(if (browser) "Sign in" else "Add")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** A bare tenant ID (no dots or slashes) is expanded for the chosen environment; anything else is kept as typed. */
+private fun expandTenantUrl(input: String, env: String): String {
+    val t = input.trim().trimEnd('/')
+    if (t.isEmpty() || t.contains('.') || t.contains('/') || t.contains(':')) return t
+    val host = when (env) {
+        "sprint" -> "sprint.apps.dynatracelabs.com"
+        "dev" -> "dev.apps.dynatracelabs.com"
+        else -> "apps.dynatrace.com"
+    }
+    return "https://$t.$host"
 }
