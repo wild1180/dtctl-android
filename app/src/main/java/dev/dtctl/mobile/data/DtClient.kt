@@ -1,6 +1,8 @@
 package dev.dtctl.mobile.data
 
 import android.net.Uri
+import android.util.Log
+import dev.dtctl.mobile.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -21,6 +23,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 class DtApiException(val code: Int, message: String) : Exception(message)
+
+private const val TAG = "dtctl"
 
 /** One row in a resource list. */
 /** [raw] holds the item's own pretty JSON when the list response already contains everything the detail view needs. */
@@ -55,9 +59,14 @@ class DtClient(
     }
 
     private suspend fun send(req: Request): String = withContext(Dispatchers.IO) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "--> ${req.method} ${req.url}")
         http.newCall(req).execute().use { r ->
             val body = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw DtApiException(r.code, describe(r.code, body))
+            if (!r.isSuccessful) {
+                Log.w(TAG, "<-- HTTP ${r.code} for ${req.method} ${req.url}\n$body")
+                throw DtApiException(r.code, describe(r.code, body))
+            }
+            if (BuildConfig.DEBUG) Log.d(TAG, "<-- HTTP ${r.code} (${body.length} chars)")
             body
         }
     }
@@ -195,6 +204,7 @@ class DtClient(
 
     /** Runs a DQL query and returns the records. Polls until the query finishes. */
     suspend fun dql(query: String): JsonArray {
+        if (BuildConfig.DEBUG) Log.d(TAG, "DQL query:\n$query")
         val body = JsonObject(mapOf("query" to JsonPrimitive(query), "requestTimeoutMilliseconds" to JsonPrimitive(30000)))
             .toString().toRequestBody("application/json".toMediaType())
         var resp = Json.parseToJsonElement(

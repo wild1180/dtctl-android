@@ -27,10 +27,9 @@ object DqlViews {
             description = "Availability and response time per HTTP monitor, worst availability first.",
             query = { r ->
                 """
-                timeseries {avail = avg(dt.synthetic.http.availability), dur = avg(dt.synthetic.http.duration)}, from: now()-$r, by: {dt.entity.http_check}
-                | lookup [fetch dt.entity.http_check | fields id, entity.name], sourceField: dt.entity.http_check, lookupField: id, prefix: "e."
-                | fieldsAdd name = e.entity.name, availability = arrayAvg(avail), duration_ms = arrayAvg(dur)
-                | fieldsRemove avail, dur, timeframe, interval, e.id, e.entity.name
+                timeseries {avail = avg(dt.synthetic.http.availability), dur = avg(dt.synthetic.http.duration)}, from: now()-$r, by: {dt.entity.http_check, monitor.name}
+                | fieldsAdd name = monitor.name, availability = arrayAvg(avail), duration_ms = arrayAvg(dur)
+                | fieldsRemove avail, dur, timeframe, interval, monitor.name
                 | sort availability asc, name asc
                 | limit 200
                 """.trimIndent()
