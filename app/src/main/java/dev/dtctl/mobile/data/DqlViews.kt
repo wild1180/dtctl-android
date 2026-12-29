@@ -28,8 +28,9 @@ object DqlViews {
             query = { r ->
                 """
                 timeseries {avail = avg(dt.synthetic.http.availability), dur = avg(dt.synthetic.http.duration)}, from: now()-$r, by: {dt.entity.http_check}
-                | fieldsAdd name = entityName(dt.entity.http_check), availability = arrayAvg(avail), duration_ms = arrayAvg(dur)
-                | fieldsRemove avail, dur, timeframe, interval
+                | lookup [fetch dt.entity.http_check | fields id, entity.name], sourceField: dt.entity.http_check, lookupField: id, prefix: "e."
+                | fieldsAdd name = e.entity.name, availability = arrayAvg(avail), duration_ms = arrayAvg(dur)
+                | fieldsRemove avail, dur, timeframe, interval, e.id, e.entity.name
                 | sort availability asc, name asc
                 | limit 200
                 """.trimIndent()
