@@ -1,5 +1,7 @@
 package dev.dtctl.mobile.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -27,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.dtctl.mobile.MainViewModel
@@ -37,6 +40,10 @@ import dev.dtctl.mobile.Tab
 fun AppScreen(vm: MainViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val androidContext = LocalContext.current
+    val openUrl: (String) -> Unit = { url ->
+        androidContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -45,9 +52,9 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
         }
     }
 
-    // Back unwinds: detail -> schema object list -> (default behaviour).
-    BackHandler(enabled = state.tab == Tab.BROWSE && (state.detail != null || state.schema != null)) {
-        if (!vm.closeDetail()) vm.backFromSchema()
+    // Back unwinds: detail -> view or schema list -> (default behaviour).
+    BackHandler(enabled = state.tab == Tab.BROWSE && (state.detail != null || state.schema != null || state.dqlView != null)) {
+        if (!vm.closeDetail()) vm.backFromSub()
     }
 
     Scaffold(
@@ -79,7 +86,7 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
         when (state.tab) {
             Tab.BROWSE -> BrowseScreen(state, vm, mod)
             Tab.HEALTH -> HealthScreen(state, vm, mod)
-            Tab.CONTEXTS -> ContextsScreen(state, vm, mod)
+            Tab.CONTEXTS -> ContextsScreen(state, vm, mod, openUrl = openUrl)
         }
     }
 }

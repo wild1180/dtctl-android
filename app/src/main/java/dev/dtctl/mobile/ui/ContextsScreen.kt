@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -13,6 +14,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,12 +36,21 @@ import dev.dtctl.mobile.MainViewModel
 import dev.dtctl.mobile.UiState
 
 @Composable
-fun ContextsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifier) {
+fun ContextsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifier, openUrl: (String) -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<String?>(null) }
 
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = { adding = true }) { Text("Add context") }
+        Button(onClick = { adding = true }, enabled = !state.signingIn) { Text("Add context") }
+        if (state.signingIn) {
+            Card(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator(Modifier.size(24.dp))
+                    Text("Waiting for browser sign-in. Finish in the browser, then return here.", Modifier.weight(1f))
+                    TextButton(onClick = vm::cancelSignIn) { Text("Cancel") }
+                }
+            }
+        }
         if (state.contexts.isEmpty()) {
             Text(
                 "A context is a Dynatrace environment plus a platform token. Add one to start browsing.",
@@ -54,7 +66,10 @@ fun ContextsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                                 if (c.name == state.activeName) "${c.name}  (active)" else c.name,
                                 style = MaterialTheme.typography.titleMedium,
                             )
-                            Text(c.url, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${c.url} · ${if (c.isOAuth) "browser sign-in" else "platform token"}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                         IconButton(onClick = { pendingDelete = c.name }) { Icon(Icons.Filled.Delete, "Delete ${c.name}") }
                     }
@@ -63,7 +78,13 @@ fun ContextsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
         }
     }
 
-    if (adding) AddContextDialog(onDismiss = { adding = false }, onAdd = { n, u, t -> vm.addContext(n, u, t).also { if (it == null) adding = false } })
+    if (adding) {
+        AddContextDialog(
+            onDismiss = { adding = false },
+            onAddToken = { n, u, t -> vm.addContext(n, u, t).also { if (it == null) adding = false } },
+            onSignIn = { n, u -> vm.signIn(n, u, openUrl).also { if (it == null) adding = false } },
+        )
+    }
 
     pendingDelete?.let { name ->
         AlertDialog(
@@ -77,7 +98,12 @@ fun ContextsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
 }
 
 @Composable
-private fun AddContextDialog(onDismiss: () -> Unit, onAdd: (String, String, String) -> String?) {
+private fun AddContextDialog(
+    onDismiss: () -> Unit,
+    onAddToken: (String, String, String) -> String?,
+    onSignIn: (String, String) -> String?,
+) {
+    var browser by remember { mutableStateOf(true) }
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("https://") }
     var token by remember { mutableStateOf("") }
@@ -88,25 +114,43 @@ private fun AddContextDialog(onDismiss: () -> Unit, onAdd: (String, String, Stri
         title = { Text("Add context") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = browser, onClick = { browser = true; error = null }, label = { Text("Browser sign-in") })
+                    FilterChip(selected = !browser, onClick = { browser = false; error = null }, label = { Text("Platform token") })
+                }
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                 OutlinedTextField(
                     url, { url = it }, label = { Text("Environment URL") }, singleLine = true,
                     placeholder = { Text("https://abc12345.apps.dynatrace.com") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 )
-                OutlinedTextField(
-                    token, { token = it }, label = { Text("Platform token (dt0s16...)") }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                )
-                Text(
-                    "Needs read scopes: document:documents:read, settings:objects:read, settings:schemas:read, " +
-                        "storage:events:read, storage:buckets:read. Stored encrypted on this device only.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                if (browser) {
+                    Text(
+                        "Opens your browser to sign in to Dynatrace. Uses the same sign-in client as the dtctl CLI " +
+                            "(it will show as \"dtctl\") and asks for read-only scopes. Works for apps.dynatrace.com environments.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    OutlinedTextField(
+                        token, { token = it }, label = { Text("Platform token (dt0s16...)") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                    Text(
+                        "Needs read scopes: document:documents:read, settings:objects:read, settings:schemas:read, slo:slos:read, " +
+                            "automation:workflows:read, storage:bucket-definitions:read, storage:events:read, storage:metrics:read, " +
+                            "storage:user.events:read, storage:user.sessions:read, storage:entities:read.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text("Credentials are stored encrypted on this device only.", style = MaterialTheme.typography.bodySmall)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
-        confirmButton = { TextButton(onClick = { error = onAdd(name, url, token) }) { Text("Add") } },
+        confirmButton = {
+            TextButton(onClick = { error = if (browser) onSignIn(name, url) else onAddToken(name, url, token) }) {
+                Text(if (browser) "Sign in" else "Add")
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

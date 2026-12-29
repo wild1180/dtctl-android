@@ -23,12 +23,17 @@ import java.util.concurrent.TimeUnit
 class DtApiException(val code: Int, message: String) : Exception(message)
 
 /** One row in a resource list. */
-data class ResourceItem(val id: String, val title: String, val subtitle: String)
+/** [raw] holds the item's own pretty JSON when the list response already contains everything the detail view needs. */
+data class ResourceItem(val id: String, val title: String, val subtitle: String, val raw: String? = null)
 
 data class Page(val items: List<ResourceItem>, val nextPageKey: String?)
 
 /** Direct, read-only client for the Dynatrace platform APIs that dtctl wraps. */
-class DtClient(private val ctx: DtContext) {
+class DtClient(
+    private val ctx: DtContext,
+    /** Supplies the bearer token per request, so OAuth contexts can refresh an expiring access token. */
+    private val token: suspend () -> String = { ctx.token },
+) {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -42,10 +47,14 @@ class DtClient(private val ctx: DtContext) {
 
     private fun request(u: okhttp3.HttpUrl) =
         Request.Builder().url(u)
-            .header("Authorization", "Bearer ${ctx.token}")
             .header("Accept", "application/json")
 
-    private suspend fun execute(req: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun execute(unsigned: Request): String {
+        val req = unsigned.newBuilder().header("Authorization", "Bearer ${token()}").build()
+        return send(req)
+    }
+
+    private suspend fun send(req: Request): String = withContext(Dispatchers.IO) {
         http.newCall(req).execute().use { r ->
             val body = r.body?.string().orEmpty()
             if (!r.isSuccessful) throw DtApiException(r.code, describe(r.code, body))
@@ -141,6 +150,47 @@ class DtClient(private val ctx: DtContext) {
             ),
         )
 
+
+    // ---- Simple REST lists (SLOs, workflows, buckets) -----------------------------------------
+
+    suspend fun listRest(spec: RestSpec, search: String, pageKey: String?): Page {
+        val params = mutableListOf<Pair<String, String>>()
+        params += spec.extraParams
+        when (spec.paging) {
+            Paging.PAGE_KEY -> {
+                params += "page-size" to "50"
+                if (pageKey != null) params += "page-key" to pageKey
+            }
+            Paging.OFFSET -> {
+                params += "limit" to "50"
+                if (pageKey != null) params += "offset" to pageKey
+            }
+            Paging.NONE -> Unit
+        }
+        if (spec.searchParam != null && search.isNotBlank()) params += spec.searchParam to search.trim()
+        val obj = getJson(spec.path, params)
+        val rows = obj[spec.listKey]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }
+        val items = rows.map { ResourceItem(spec.id(it), spec.title(it), spec.subtitle(it), prettyEl(it)) }
+        val next = when (spec.paging) {
+            Paging.PAGE_KEY -> obj["nextPageKey"]?.str()?.takeIf { it.isNotEmpty() }
+            Paging.OFFSET -> {
+                val offset = pageKey?.toIntOrNull() ?: 0
+                val total = obj["count"]?.str()?.toIntOrNull() ?: 0
+                (offset + rows.size).takeIf { rows.isNotEmpty() && it < total }?.toString()
+            }
+            Paging.NONE -> null
+        }
+        return Page(items, next)
+    }
+
+    // ---- DQL-backed views -----------------------------------------------------------------------
+
+    suspend fun dqlItems(view: DqlView, range: String): List<ResourceItem> =
+        dql(view.query(range)).mapIndexedNotNull { i, el ->
+            val rec = el as? JsonObject ?: return@mapIndexedNotNull null
+            ResourceItem("$i", view.title(rec), view.subtitle(rec), prettyEl(rec))
+        }
+
     // ---- DQL (health check, and the base for RUM/synthetic record views) --------------------
 
     /** Runs a DQL query and returns the records. Polls until the query finishes. */
@@ -166,8 +216,8 @@ class DtClient(private val ctx: DtContext) {
 
     private fun JsonElement.str(): String = (this as? JsonPrimitive)?.content.orEmpty()
 
-    private fun pretty(raw: String): String {
-        val el = Json.parseToJsonElement(raw)
-        return Json { prettyPrint = true }.encodeToString(JsonElement.serializer(), el)
-    }
+    private fun pretty(raw: String): String = prettyEl(Json.parseToJsonElement(raw))
+
+    private fun prettyEl(el: JsonElement): String =
+        Json { prettyPrint = true }.encodeToString(JsonElement.serializer(), el)
 }

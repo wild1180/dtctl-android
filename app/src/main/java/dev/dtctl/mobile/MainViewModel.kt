@@ -5,7 +5,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.dtctl.mobile.data.ContextStore
 import dev.dtctl.mobile.data.DtClient
+import dev.dtctl.mobile.data.DqlView
 import dev.dtctl.mobile.data.DtContext
+import dev.dtctl.mobile.data.OAuthLogin
+import dev.dtctl.mobile.data.RestSpec
+import dev.dtctl.mobile.data.RestSpecs
 import dev.dtctl.mobile.data.ResourceItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -15,13 +19,44 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 
-enum class Category(val label: String, val documentType: String?) {
-    NOTEBOOKS("Notebooks", "notebook"),
-    DASHBOARDS("Dashboards", "dashboard"),
-    SYNTHETIC("Synthetic", null),
-    RUM("RUM", null),
+enum class Kind { DOCUMENT, SECTIONS, REST, SETTINGS }
+
+/** How each category is loaded. SECTIONS categories show canned DQL views plus the matching settings schemas. */
+enum class Category(
+    val label: String,
+    val kind: Kind,
+    val documentType: String? = null,
+    val schemaId: String? = null,
+    val searchable: Boolean = false,
+) {
+    NOTEBOOKS("Notebooks", Kind.DOCUMENT, documentType = "notebook", searchable = true),
+    DASHBOARDS("Dashboards", Kind.DOCUMENT, documentType = "dashboard", searchable = true),
+    SYNTHETIC("Synthetic", Kind.SECTIONS),
+    RUM("RUM", Kind.SECTIONS),
+    SLOS("SLOs", Kind.REST),
+    WORKFLOWS("Workflows", Kind.REST, searchable = true),
+    BUCKETS("Buckets", Kind.REST),
+    ANOMALY_DETECTORS("Anomaly detectors", Kind.SETTINGS, schemaId = "builtin:davis.anomaly-detectors"),
+    ;
+
+    val restSpec: RestSpec?
+        get() = when (this) {
+            SLOS -> RestSpecs.slos
+            WORKFLOWS -> RestSpecs.workflows
+            BUCKETS -> RestSpecs.buckets
+            else -> null
+        }
+
+    val views: List<DqlView>
+        get() = when (this) {
+            SYNTHETIC -> dev.dtctl.mobile.data.DqlViews.synthetic
+            RUM -> dev.dtctl.mobile.data.DqlViews.rum
+            else -> emptyList()
+        }
 }
 
 enum class Tab { BROWSE, HEALTH, CONTEXTS }
@@ -48,10 +83,16 @@ data class UiState(
     val schemas: List<SchemaRow> = emptyList(),
     val schema: SchemaRow? = null,
 
+    /** SECTIONS categories: the canned DQL view being shown, and its time range. */
+    val dqlView: DqlView? = null,
+    val range: String = "24h",
+
     val detail: DetailState? = null,
 
     val health: List<HealthCheck> = emptyList(),
     val healthRunning: Boolean = false,
+
+    val signingIn: Boolean = false,
 
     val message: String? = null,
 ) {
@@ -64,6 +105,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var listJob: Job? = null
+    private var signInJob: Job? = null
+    private val refreshMutex = Mutex()
 
     init {
         val contexts = store.load()
@@ -72,7 +115,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (active != null) loadCategory()
     }
 
-    private fun client(): DtClient? = _state.value.active?.let { DtClient(it) }
+    private fun client(): DtClient? = _state.value.active?.let { c -> DtClient(c) { freshToken(c.name) } }
+
+    /**
+     * The bearer token for a context. For browser sign-in contexts the short-lived access token is renewed
+     * with the refresh token when it is within a minute of expiring, and the new tokens are stored.
+     */
+    private suspend fun freshToken(name: String): String = refreshMutex.withLock {
+        val ctx = _state.value.contexts.firstOrNull { it.name == name } ?: throw IllegalStateException("Context '$name' was removed")
+        val refresh = ctx.refreshToken
+        if (refresh == null || ctx.expiresAtEpochSec - System.currentTimeMillis() / 1000 > 60) return@withLock ctx.token
+        val t = try {
+            OAuthLogin.refresh(refresh)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalStateException("Sign-in expired for '$name'. Delete the context and sign in again. (${e.message})")
+        }
+        val updated = ctx.copy(token = t.access, refreshToken = t.refresh ?: refresh, expiresAtEpochSec = t.expiresAtEpochSec)
+        val all = _state.value.contexts.map { if (it.name == name) updated else it }
+        store.save(all)
+        _state.update { it.copy(contexts = all) }
+        updated.token
+    }
 
     fun message(text: String?) = _state.update { it.copy(message = text) }
 
@@ -90,6 +155,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(contexts = all) }
         switchContext(ctx.name)
         return null
+    }
+
+    /**
+     * Starts browser sign-in. Returns an error message if the input is unusable; otherwise sign-in continues in the
+     * background (see [UiState.signingIn]) and the context is added when it succeeds.
+     */
+    fun signIn(name: String, url: String, openUrl: (String) -> Unit): String? {
+        val cleanName = name.trim()
+        val cleanUrl = url.trim().trimEnd('/')
+        ContextStore.validateNameAndUrl(cleanName, cleanUrl)?.let { return it }
+        if (!OAuthLogin.supports(cleanUrl)) {
+            return "Browser sign-in supports apps.dynatrace.com environments only. Use a platform token for this URL."
+        }
+        if (_state.value.contexts.any { it.name == cleanName }) return "A context named '$cleanName' already exists"
+        if (_state.value.signingIn) return "A sign-in is already in progress"
+        _state.update { it.copy(signingIn = true) }
+        signInJob = viewModelScope.launch {
+            try {
+                val t = OAuthLogin.login(cleanUrl, openUrl)
+                val ctx = DtContext(cleanName, cleanUrl, t.access, refreshToken = t.refresh, expiresAtEpochSec = t.expiresAtEpochSec)
+                val all = _state.value.contexts + ctx
+                store.save(all)
+                _state.update { it.copy(contexts = all) }
+                switchContext(ctx.name)
+                message("Signed in to $cleanName")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message("Sign-in failed: ${e.message}")
+            } finally {
+                _state.update { it.copy(signingIn = false) }
+            }
+        }
+        return null
+    }
+
+    fun cancelSignIn() {
+        signInJob?.cancel()
     }
 
     fun deleteContext(name: String) {
@@ -146,7 +249,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         listJob?.cancel()
         _state.update {
             it.copy(items = emptyList(), nextPageKey = null, listError = null, listLoading = false,
-                schemas = emptyList(), schema = null, detail = null)
+                schemas = emptyList(), schema = null, dqlView = null, detail = null)
         }
     }
 
@@ -168,11 +271,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadCategory()
     }
 
-    /** Leaves the schema's object list for the schema list. Returns false if there was nothing to go back from. */
-    fun backFromSchema(): Boolean {
-        if (_state.value.schema == null) return false
+    /** Leaves a DQL view or a schema's object list for the category's top level. Returns false if already there. */
+    fun backFromSub(): Boolean {
+        val st = _state.value
+        if (st.schema == null && st.dqlView == null) return false
         listJob?.cancel()
-        _state.update { it.copy(schema = null, items = emptyList(), nextPageKey = null, listError = null, listLoading = false) }
+        _state.update {
+            it.copy(schema = null, dqlView = null, items = emptyList(), nextPageKey = null, listError = null, listLoading = false)
+        }
         return true
     }
 
@@ -185,45 +291,78 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadCategory() {
         val s = _state.value
         val c = client() ?: return
-        val docType = s.category.documentType
-        if (docType != null) {
+        if (s.category.kind != Kind.SECTIONS) {
             loadMore()
-        } else {
-            listJob?.cancel()
-            _state.update { it.copy(listLoading = true, listError = null) }
-            listJob = viewModelScope.launch {
-                try {
-                    val synthetic = s.category == Category.SYNTHETIC
-                    val rows = c.listSchemas().filter { if (synthetic) isSynthetic(it.id, it.displayName) else isRum(it.id, it.displayName) }
-                        .map { SchemaRow(it.id, it.displayName) }.sortedBy { it.id }
-                    _state.update { it.copy(schemas = rows, listLoading = false) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    _state.update { it.copy(listLoading = false, listError = e.message) }
-                }
+            return
+        }
+        listJob?.cancel()
+        _state.update { it.copy(listLoading = true, listError = null) }
+        listJob = viewModelScope.launch {
+            try {
+                val synthetic = s.category == Category.SYNTHETIC
+                val rows = c.listSchemas().filter { if (synthetic) isSynthetic(it.id, it.displayName) else isRum(it.id, it.displayName) }
+                    .map { SchemaRow(it.id, it.displayName) }.sortedBy { it.id }
+                _state.update { it.copy(schemas = rows, listLoading = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(listLoading = false, listError = e.message) }
             }
         }
     }
 
     fun openSchema(schema: SchemaRow) {
-        _state.update { it.copy(schema = schema, items = emptyList(), nextPageKey = null, listError = null) }
+        _state.update { it.copy(schema = schema, dqlView = null, items = emptyList(), nextPageKey = null, listError = null) }
         loadMore()
     }
 
-    /** Loads the first or next page of the current list (documents, or settings objects of the open schema). */
+    fun openView(view: DqlView) {
+        _state.update { it.copy(dqlView = view, schema = null, items = emptyList(), nextPageKey = null, listError = null) }
+        loadView()
+    }
+
+    fun setRange(range: String) {
+        _state.update { it.copy(range = range) }
+        if (_state.value.dqlView != null) loadView()
+    }
+
+    private fun loadView() {
+        val s = _state.value
+        val c = client() ?: return
+        val view = s.dqlView ?: return
+        listJob?.cancel()
+        _state.update { it.copy(items = emptyList(), listLoading = true, listError = null) }
+        val ctxName = s.activeName
+        listJob = viewModelScope.launch {
+            try {
+                val items = c.dqlItems(view, s.range)
+                if (_state.value.activeName != ctxName || _state.value.dqlView?.id != view.id) return@launch
+                _state.update { it.copy(items = items, listLoading = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(listLoading = false, listError = e.message ?: e.javaClass.simpleName) }
+            }
+        }
+    }
+
+    /** Loads the first or next page of the current list (documents, REST resources, or settings objects). */
     fun loadMore() {
         val s = _state.value
         val c = client() ?: return
         if (s.listLoading) return
-        val docType = s.category.documentType
-        if (docType == null && s.schema == null) return
+        val cat = s.category
+        if (cat.kind == Kind.SECTIONS && s.schema == null) return
         _state.update { it.copy(listLoading = true, listError = null) }
         val ctxName = s.activeName
         listJob = viewModelScope.launch {
             try {
-                val page = if (docType != null) c.listDocuments(docType, s.search, s.nextPageKey)
-                else c.listSettingsObjects(s.schema!!.id, s.nextPageKey)
+                val page = when (cat.kind) {
+                    Kind.DOCUMENT -> c.listDocuments(cat.documentType!!, s.search, s.nextPageKey)
+                    Kind.REST -> c.listRest(cat.restSpec!!, s.search, s.nextPageKey)
+                    Kind.SETTINGS -> c.listSettingsObjects(cat.schemaId!!, s.nextPageKey)
+                    Kind.SECTIONS -> c.listSettingsObjects(s.schema!!.id, s.nextPageKey)
+                }
                 // Ignore results that arrive after the user switched context.
                 if (_state.value.activeName != ctxName) return@launch
                 _state.update { it.copy(items = it.items + page.items, nextPageKey = page.nextPageKey, listLoading = false) }
@@ -238,10 +377,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openItem(item: ResourceItem) {
         val s = _state.value
         val c = client() ?: return
+        // Items from REST lists and DQL views already carry their full JSON.
+        if (item.raw != null) {
+            _state.update { it.copy(detail = DetailState(item.title, body = item.raw, loading = false)) }
+            return
+        }
         _state.update { it.copy(detail = DetailState(item.title)) }
         viewModelScope.launch {
             try {
-                val body = if (s.category.documentType != null) c.documentContent(item.id) else c.settingsObject(item.id)
+                val body = if (s.category.kind == Kind.DOCUMENT) c.documentContent(item.id) else c.settingsObject(item.id)
                 _state.update { st -> st.copy(detail = st.detail?.copy(body = body, loading = false)) }
             } catch (e: CancellationException) {
                 throw e

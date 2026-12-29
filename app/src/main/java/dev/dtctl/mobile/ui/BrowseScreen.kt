@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import dev.dtctl.mobile.Category
+import dev.dtctl.mobile.Kind
+import dev.dtctl.mobile.data.TIME_RANGES
 import dev.dtctl.mobile.MainViewModel
 import dev.dtctl.mobile.UiState
 
@@ -56,8 +58,10 @@ fun BrowseScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifie
             }
         }
 
-        val settingsBacked = state.category.documentType == null
-        if (!settingsBacked) {
+        val sections = state.category.kind == Kind.SECTIONS
+        val topLevelSections = sections && state.schema == null && state.dqlView == null
+
+        if (state.category.searchable) {
             OutlinedTextField(
                 value = state.search, onValueChange = vm::setSearch,
                 label = { Text("Search ${state.category.label.lowercase()} by name") }, singleLine = true,
@@ -65,19 +69,41 @@ fun BrowseScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifie
                 keyboardActions = KeyboardActions(onSearch = { vm.submitSearch() }),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             )
-        } else if (state.schema != null) {
-            TextButton(onClick = { vm.backFromSchema() }) { Text("‹ ${state.schema.displayName.ifEmpty { state.schema.id }}") }
+        }
+
+        val view = state.dqlView
+        val schema = state.schema
+        if (view != null) {
+            TextButton(onClick = { vm.backFromSub() }) { Text("‹ ${view.label}") }
+            Text(view.description, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TIME_RANGES.forEach { r ->
+                    FilterChip(selected = state.range == r, onClick = { vm.setRange(r) }, label = { Text("Last $r") })
+                }
+            }
+        } else if (schema != null) {
+            TextButton(onClick = { vm.backFromSub() }) { Text("‹ ${schema.displayName.ifEmpty { schema.id }}") }
         }
 
         state.listError?.let {
             Column(Modifier.padding(12.dp)) {
                 Text(it, color = MaterialTheme.colorScheme.error)
-                Button(onClick = vm::refresh) { Text("Retry") }
+                Button(onClick = { if (view != null) vm.setRange(state.range) else vm.refresh() }) { Text("Retry") }
             }
         }
 
         LazyColumn(Modifier.fillMaxSize()) {
-            if (settingsBacked && state.schema == null) {
+            if (topLevelSections) {
+                item { SectionHeader("Live data (DQL)") }
+                items(state.category.views, key = { it.id }) { v ->
+                    ListItem(
+                        headlineContent = { Text(v.label) },
+                        supportingContent = { Text(v.description) },
+                        modifier = Modifier.clickable { vm.openView(v) },
+                    )
+                    HorizontalDivider()
+                }
+                item { SectionHeader("Configuration (settings)") }
                 items(state.schemas, key = { it.id }) { s ->
                     ListItem(
                         headlineContent = { Text(s.displayName.ifEmpty { s.id }) },
@@ -93,7 +119,7 @@ fun BrowseScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifie
                 items(state.items, key = { it.id }) { item ->
                     ListItem(
                         headlineContent = { Text(item.title) },
-                        supportingContent = { Text(item.subtitle) },
+                        supportingContent = { if (item.subtitle.isNotEmpty()) Text(item.subtitle) },
                         modifier = Modifier.clickable { vm.openItem(item) },
                     )
                     HorizontalDivider()
@@ -108,6 +134,16 @@ fun BrowseScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifie
             if (state.listLoading) item { CircularProgressIndicator(Modifier.padding(16.dp)) }
         }
     }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+    )
 }
 
 @Composable
