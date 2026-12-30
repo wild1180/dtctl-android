@@ -30,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.dtctl.mobile.MainViewModel
@@ -67,16 +69,19 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
+                    modifier = Modifier.semantics { contentDescription = "Browse" },
                     selected = state.tab == Tab.BROWSE, onClick = { vm.selectTab(Tab.BROWSE) },
-                    icon = { Icon(Icons.Filled.FolderOpen, "Browse") }, label = { Text("Browse") },
+                    icon = { Icon(Icons.Filled.FolderOpen, null) }, label = { Text("Browse") },
                 )
                 NavigationBarItem(
+                    modifier = Modifier.semantics { contentDescription = "Health" },
                     selected = state.tab == Tab.HEALTH, onClick = { vm.selectTab(Tab.HEALTH) },
-                    icon = { Icon(Icons.Filled.HealthAndSafety, "Health") }, label = { Text("Health") },
+                    icon = { Icon(Icons.Filled.HealthAndSafety, null) }, label = { Text("Health") },
                 )
                 NavigationBarItem(
+                    modifier = Modifier.semantics { contentDescription = "Contexts" },
                     selected = state.tab == Tab.CONTEXTS, onClick = { vm.selectTab(Tab.CONTEXTS) },
-                    icon = { Icon(Icons.Filled.Dns, "Contexts") }, label = { Text("Contexts") },
+                    icon = { Icon(Icons.Filled.Dns, null) }, label = { Text("Contexts") },
                 )
             }
         },

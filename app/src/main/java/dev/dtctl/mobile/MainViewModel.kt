@@ -221,12 +221,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val c = client() ?: return
         _state.update { it.copy(healthRunning = true, health = emptyList()) }
         viewModelScope.launch {
-            val results = coroutineScope {
-                listOf(
-                    async { check("Authentication / documents") { c.listDocuments("notebook", "", null); "Document API reachable, token accepted" } },
-                    async { check("DQL query") { c.dql("data record(ok = true)"); "Query API returned a result" } },
-                    async { check("Settings") { val n = c.listSchemas().size; "$n schemas visible" } },
-                ).map { it.await() }
+            // One user action around all three checks: the agent tracks a single open action at a time, so
+            // a separate action per concurrent check gets its requests attached to the wrong action.
+            val results = rumAction("Run health checks") {
+                coroutineScope {
+                    listOf(
+                        async { check("Authentication / documents") { c.listDocuments("notebook", "", null); "Document API reachable, token accepted" } },
+                        async { check("DQL query") { c.dql("data record(ok = true)"); "Query API returned a result" } },
+                        async { check("Settings") { val n = c.listSchemas().size; "$n schemas visible" } },
+                    ).map { it.await() }
+                }
             }
             _state.update { it.copy(health = results, healthRunning = false) }
         }
@@ -235,7 +239,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun check(name: String, block: suspend () -> String): HealthCheck {
         val start = System.currentTimeMillis()
         return try {
-            val detail = rumAction("Health check: $name") { block() }
+            val detail = block()
             HealthCheck(name, true, detail, System.currentTimeMillis() - start)
         } catch (e: CancellationException) {
             throw e
