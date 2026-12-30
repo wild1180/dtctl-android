@@ -2,6 +2,7 @@ package dev.dtctl.mobile
 
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,6 +30,14 @@ class MainActivity : ComponentActivity() {
                 .withScreenRecordOptedIn(true)
                 .build()
         )
+        if (BuildConfig.DEBUG) {
+            val p = Dynatrace.getUserPrivacyOptions()
+            Log.d(
+                "dtctl",
+                "RUM privacy options: dataCollection=${p.dataCollectionLevel}, " +
+                    "crashReporting=${p.isCrashReportingOptedIn}, screenRecord=${p.isScreenRecordOptedIn}",
+            )
+        }
         enableEdgeToEdge()
         setContent {
             val ctx = LocalContext.current
