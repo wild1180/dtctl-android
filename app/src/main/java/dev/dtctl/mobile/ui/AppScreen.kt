@@ -68,15 +68,15 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
             NavigationBar {
                 NavigationBarItem(
                     selected = state.tab == Tab.BROWSE, onClick = { vm.selectTab(Tab.BROWSE) },
-                    icon = { Icon(Icons.Filled.FolderOpen, null) }, label = { Text("Browse") },
+                    icon = { Icon(Icons.Filled.FolderOpen, "Browse") }, label = { Text("Browse") },
                 )
                 NavigationBarItem(
                     selected = state.tab == Tab.HEALTH, onClick = { vm.selectTab(Tab.HEALTH) },
-                    icon = { Icon(Icons.Filled.HealthAndSafety, null) }, label = { Text("Health") },
+                    icon = { Icon(Icons.Filled.HealthAndSafety, "Health") }, label = { Text("Health") },
                 )
                 NavigationBarItem(
                     selected = state.tab == Tab.CONTEXTS, onClick = { vm.selectTab(Tab.CONTEXTS) },
-                    icon = { Icon(Icons.Filled.Dns, null) }, label = { Text("Contexts") },
+                    icon = { Icon(Icons.Filled.Dns, "Contexts") }, label = { Text("Contexts") },
                 )
             }
         },
@@ -97,7 +97,7 @@ private fun ContextSwitcher(names: List<String>, active: String?, onSelect: (Str
     Box {
         TextButton(onClick = { open = true }, enabled = names.isNotEmpty()) {
             Text(active ?: "No context")
-            Icon(Icons.Filled.ExpandMore, null)
+            Icon(Icons.Filled.ExpandMore, "Switch context")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             names.forEach { n ->

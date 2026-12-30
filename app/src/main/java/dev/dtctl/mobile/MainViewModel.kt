@@ -11,6 +11,7 @@ import dev.dtctl.mobile.data.OAuthLogin
 import dev.dtctl.mobile.data.RestSpec
 import dev.dtctl.mobile.data.RestSpecs
 import dev.dtctl.mobile.data.ResourceItem
+import dev.dtctl.mobile.data.rumAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -234,7 +235,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun check(name: String, block: suspend () -> String): HealthCheck {
         val start = System.currentTimeMillis()
         return try {
-            val detail = block()
+            val detail = rumAction("Health check: $name") { block() }
             HealthCheck(name, true, detail, System.currentTimeMillis() - start)
         } catch (e: CancellationException) {
             throw e
@@ -300,7 +301,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         listJob = viewModelScope.launch {
             try {
                 val synthetic = s.category == Category.SYNTHETIC
-                val rows = c.listSchemas().filter { if (synthetic) isSynthetic(it.id, it.displayName) else isRum(it.id, it.displayName) }
+                val rows = rumAction(if (synthetic) "Load synthetic settings schemas" else "Load RUM settings schemas") { c.listSchemas() }.filter { if (synthetic) isSynthetic(it.id, it.displayName) else isRum(it.id, it.displayName) }
                     .map { SchemaRow(it.id, it.displayName) }.sortedBy { it.id }
                 _state.update { it.copy(schemas = rows, listLoading = false) }
             } catch (e: CancellationException) {
@@ -335,7 +336,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val ctxName = s.activeName
         listJob = viewModelScope.launch {
             try {
-                val items = c.dqlItems(view, s.range)
+                val items = rumAction("Load ${view.label}") { c.dqlItems(view, s.range) }
                 if (_state.value.activeName != ctxName || _state.value.dqlView?.id != view.id) return@launch
                 _state.update { it.copy(items = items, listLoading = false) }
             } catch (e: CancellationException) {
@@ -357,11 +358,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val ctxName = s.activeName
         listJob = viewModelScope.launch {
             try {
-                val page = when (cat.kind) {
-                    Kind.DOCUMENT -> c.listDocuments(cat.documentType!!, s.search, s.nextPageKey)
-                    Kind.REST -> c.listRest(cat.restSpec!!, s.search, s.nextPageKey)
-                    Kind.SETTINGS -> c.listSettingsObjects(cat.schemaId!!, s.nextPageKey)
-                    Kind.SECTIONS -> c.listSettingsObjects(s.schema!!.id, s.nextPageKey)
+                val page = rumAction(if (cat.kind == Kind.SECTIONS) "Load ${s.schema!!.displayName.ifEmpty { s.schema!!.id }}" else "Load ${cat.label}") {
+                    when (cat.kind) {
+                        Kind.DOCUMENT -> c.listDocuments(cat.documentType!!, s.search, s.nextPageKey)
+                        Kind.REST -> c.listRest(cat.restSpec!!, s.search, s.nextPageKey)
+                        Kind.SETTINGS -> c.listSettingsObjects(cat.schemaId!!, s.nextPageKey)
+                        Kind.SECTIONS -> c.listSettingsObjects(s.schema!!.id, s.nextPageKey)
+                    }
                 }
                 // Ignore results that arrive after the user switched context.
                 if (_state.value.activeName != ctxName) return@launch
@@ -385,7 +388,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(detail = DetailState(item.title)) }
         viewModelScope.launch {
             try {
-                val body = if (s.category.kind == Kind.DOCUMENT) c.documentContent(item.id) else c.settingsObject(item.id)
+                val body = rumAction("Open ${s.category.label} item") {
+                    if (s.category.kind == Kind.DOCUMENT) c.documentContent(item.id) else c.settingsObject(item.id)
+                }
                 _state.update { st -> st.copy(detail = st.detail?.copy(body = body, loading = false)) }
             } catch (e: CancellationException) {
                 throw e
