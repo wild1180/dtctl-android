@@ -22,8 +22,8 @@ configure<com.dynatrace.tools.android.dsl.DynatraceExtension> {
                 applicationId("d5bf3da2-280c-459a-90e3-51730e9f92da")
                 beaconUrl("https://bf74590nny.bf-dev.dynatracelabs.com/mbeacon")
             }
-            // Nothing is collected until MainActivity applies the user's privacy options.
-            userOptIn(true)
+            // Personal-use app: no consent prompt. Add one (userOptIn(true) plus applyUserPrivacyOptions) before distributing.
+            userOptIn(false)
             agentBehavior {
                 startupLoadBalancing(true)
                 startupWithGrailEnabled(true)
