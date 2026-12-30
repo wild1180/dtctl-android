@@ -12,11 +12,21 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.platform.LocalContext
+import com.dynatrace.android.agent.Dynatrace
+import com.dynatrace.android.agent.conf.DataCollectionLevel
+import com.dynatrace.android.agent.conf.UserPrivacyOptions
 import dev.dtctl.mobile.ui.AppScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Mobile RUM: user behavior and crashes only. Session replay is not enabled.
+        Dynatrace.applyUserPrivacyOptions(
+            UserPrivacyOptions.builder()
+                .withDataCollectionLevel(DataCollectionLevel.USER_BEHAVIOR)
+                .withCrashReportingOptedIn(true)
+                .build()
+        )
         enableEdgeToEdge()
         setContent {
             val ctx = LocalContext.current
