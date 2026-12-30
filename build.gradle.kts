@@ -9,8 +9,8 @@ buildscript {
 
 plugins {
     id("com.android.application") version "8.5.2" apply false
-    id("org.jetbrains.kotlin.android") version "2.0.20" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.0.20" apply false
+    id("org.jetbrains.kotlin.android") version "2.2.10" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.10" apply false
 }
 
 // Dynatrace Mobile RUM agent (frontend "Mobile_dtctl_UI").
@@ -28,7 +28,9 @@ configure<com.dynatrace.tools.android.dsl.DynatraceExtension> {
                 startupLoadBalancing(true)
                 startupWithGrailEnabled(true)
             }
-            sessionReplay.enabled(true)
+            // The plugin rejects sessionReplay with userOptIn(false). Enable both together (plus a
+            // startup applyUserPrivacyOptions call opting in) if session replay is ever wanted.
+            sessionReplay.enabled(false)
             webRequests {
                 tracestateKeyPrefix("12775f9c-980df25b")
             }
