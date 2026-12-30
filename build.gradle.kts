@@ -22,15 +22,14 @@ configure<com.dynatrace.tools.android.dsl.DynatraceExtension> {
                 applicationId("d5bf3da2-280c-459a-90e3-51730e9f92da")
                 beaconUrl("https://bf74590nny.bf-dev.dynatracelabs.com/mbeacon")
             }
-            // Personal-use app: no consent prompt. Add one (userOptIn(true) plus applyUserPrivacyOptions) before distributing.
-            userOptIn(false)
+            // Required for session replay. MainActivity opts the (single, personal-use) user in at startup;
+            // replace that with a real consent prompt before distributing the app.
+            userOptIn(true)
             agentBehavior {
                 startupLoadBalancing(true)
                 startupWithGrailEnabled(true)
             }
-            // The plugin rejects sessionReplay with userOptIn(false). Enable both together (plus a
-            // startup applyUserPrivacyOptions call opting in) if session replay is ever wanted.
-            sessionReplay.enabled(false)
+            sessionReplay.enabled(true)
             webRequests {
                 tracestateKeyPrefix("12775f9c-980df25b")
             }
