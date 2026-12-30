@@ -20,11 +20,12 @@ import dev.dtctl.mobile.ui.AppScreen
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Mobile RUM: user behavior and crashes only. Session replay is not enabled.
+        // Mobile RUM: user behavior, crashes and session replay.
         Dynatrace.applyUserPrivacyOptions(
             UserPrivacyOptions.builder()
                 .withDataCollectionLevel(DataCollectionLevel.USER_BEHAVIOR)
                 .withCrashReportingOptedIn(true)
+                .withScreenRecordOptedIn(true)
                 .build()
         )
         enableEdgeToEdge()

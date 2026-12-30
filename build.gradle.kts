@@ -28,9 +28,8 @@ configure<com.dynatrace.tools.android.dsl.DynatraceExtension> {
                 startupLoadBalancing(true)
                 startupWithGrailEnabled(true)
             }
-            // Do not record this app's own HTTP calls: their URLs contain tenant and document IDs.
+            sessionReplay.enabled(true)
             webRequests {
-                enabled(false)
                 tracestateKeyPrefix("12775f9c-980df25b")
             }
         }
