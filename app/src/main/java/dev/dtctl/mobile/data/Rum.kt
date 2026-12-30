@@ -1,7 +1,7 @@
 package dev.dtctl.mobile.data
 
 import com.dynatrace.android.agent.Dynatrace
-import com.dynatrace.android.agent.UserActionConfiguration
+import com.dynatrace.agent.api.UserActionConfiguration
 
 /**
  * Runs [block] inside a custom-named Dynatrace user action, so the web requests it makes are grouped
