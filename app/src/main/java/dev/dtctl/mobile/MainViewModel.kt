@@ -11,6 +11,7 @@ import dev.dtctl.mobile.data.OAuthLogin
 import dev.dtctl.mobile.data.RestSpec
 import dev.dtctl.mobile.data.RestSpecs
 import dev.dtctl.mobile.data.ResourceItem
+import dev.dtctl.mobile.data.RumContext
 import dev.dtctl.mobile.data.rumAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -113,6 +114,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val contexts = store.load()
         val active = store.activeName?.takeIf { n -> contexts.any { it.name == n } } ?: contexts.firstOrNull()?.name
         _state.value = UiState(contexts = contexts, activeName = active, tab = if (contexts.isEmpty()) Tab.CONTEXTS else Tab.BROWSE)
+        RumContext.set(active)
         if (active != null) loadCategory()
     }
 
@@ -202,6 +204,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val newActive = if (_state.value.activeName == name) all.firstOrNull()?.name else _state.value.activeName
         store.activeName = newActive
         _state.update { it.copy(contexts = all, activeName = newActive) }
+        RumContext.set(newActive)
         resetBrowse()
         if (newActive != null) loadCategory()
     }
@@ -210,6 +213,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.contexts.none { it.name == name }) return
         store.activeName = name
         _state.update { it.copy(activeName = name, health = emptyList(), tab = Tab.BROWSE) }
+        RumContext.set(name)
         resetBrowse()
         loadCategory()
     }
